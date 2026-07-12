@@ -1,0 +1,268 @@
+---
+---
+
+<div id="playlist-player" class="mt-6">
+  <div id="playlist-empty" class="text-text-muted text-sm py-16 text-center border border-dashed border-border rounded-xl">
+    Enter a subreddit above to build a playlist.
+  </div>
+
+  <div id="playlist-loaded-view" class="hidden flex-col md:flex-row gap-4">
+    <div class="flex-1 min-w-0">
+      <div id="now-playing-title" class="text-sm text-text-muted mb-2 truncate"></div>
+      <div id="player-stage" class="relative w-full aspect-video bg-black rounded-xl overflow-hidden flex items-center justify-center"></div>
+
+      <div class="flex items-center justify-between gap-2 mt-3 flex-wrap">
+        <div class="flex items-center gap-2">
+          <button id="btn-prev" class="px-3 py-1.5 rounded-lg bg-surface-2 hover:bg-border-strong border border-border text-sm">◀ Prev</button>
+          <button id="btn-next" class="px-3 py-1.5 rounded-lg bg-surface-2 hover:bg-border-strong border border-border text-sm">Next ▶</button>
+          <button id="btn-shuffle" class="px-3 py-1.5 rounded-lg bg-surface-2 hover:bg-border-strong border border-border text-sm">Shuffle</button>
+        </div>
+        <a id="permalink-link" href="#" target="_blank" rel="noopener noreferrer" class="text-xs text-text-muted hover:text-accent-bright underline">View on Reddit ↗</a>
+      </div>
+    </div>
+
+    <div class="w-full md:w-80 flex-shrink-0">
+      <div class="text-xs text-text-muted mb-2" id="queue-count"></div>
+      <ul id="queue-list" class="flex flex-col gap-1.5 max-h-[32rem] overflow-y-auto pr-1"></ul>
+      <button id="btn-load-more" class="hidden w-full mt-3 px-3 py-2 rounded-lg bg-surface-2 hover:bg-border-strong border border-border text-sm">Load more</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  import { actions } from 'astro:actions';
+  import type { PlaylistItem } from '../../types';
+
+  let queue: PlaylistItem[] = [];
+  let currentIndex = 0;
+  let currentQuery: { subreddit: string; sort: 'hot' | 'top' | 'new'; timeWindow?: string; limit: number } | null = null;
+  let nextAfter: string | null = null;
+  let ytPlayer: any = null;
+  let ytApiReady: Promise<void> | null = null;
+  let failGraceTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const emptyState = document.getElementById('playlist-empty') as HTMLElement;
+  const loadedView = document.getElementById('playlist-loaded-view') as HTMLElement;
+  const stage = document.getElementById('player-stage') as HTMLElement;
+  const nowPlayingTitle = document.getElementById('now-playing-title') as HTMLElement;
+  const queueList = document.getElementById('queue-list') as HTMLElement;
+  const queueCount = document.getElementById('queue-count') as HTMLElement;
+  const permalinkLink = document.getElementById('permalink-link') as HTMLAnchorElement;
+  const btnPrev = document.getElementById('btn-prev') as HTMLButtonElement;
+  const btnNext = document.getElementById('btn-next') as HTMLButtonElement;
+  const btnShuffle = document.getElementById('btn-shuffle') as HTMLButtonElement;
+  const btnLoadMore = document.getElementById('btn-load-more') as HTMLButtonElement;
+
+  function toast(message: string, type: 'success' | 'error' | 'info' = 'info') {
+    document.dispatchEvent(new CustomEvent('show-toast', { detail: { message, type } }));
+  }
+
+  function supportsNativeHls(): boolean {
+    const video = document.createElement('video');
+    return video.canPlayType('application/vnd.apple.mpegurl') !== '';
+  }
+
+  function loadYoutubeApi(): Promise<void> {
+    if (ytApiReady) return ytApiReady;
+    ytApiReady = new Promise((resolve) => {
+      if ((window as any).YT?.Player) {
+        resolve();
+        return;
+      }
+      const tag = document.createElement('script');
+      tag.src = 'https://www.youtube.com/iframe_api';
+      document.head.appendChild(tag);
+      (window as any).onYouTubeIframeAPIReady = () => resolve();
+    });
+    return ytApiReady;
+  }
+
+  function clearFailGrace() {
+    if (failGraceTimer) {
+      clearTimeout(failGraceTimer);
+      failGraceTimer = null;
+    }
+  }
+
+  function armFailGrace(itemId: string, ms: number) {
+    clearFailGrace();
+    failGraceTimer = setTimeout(() => {
+      if (queue[currentIndex]?.id === itemId) {
+        toast('Skipped an unplayable video.', 'info');
+        next();
+      }
+    }, ms);
+  }
+
+  async function renderStage(item: PlaylistItem) {
+    stage.innerHTML = '';
+    if (ytPlayer) {
+      try { ytPlayer.destroy(); } catch {}
+      ytPlayer = null;
+    }
+    clearFailGrace();
+
+    nowPlayingTitle.textContent = item.title;
+    permalinkLink.href = item.permalink;
+
+    if (item.sourceType === 'youtube') {
+      const container = document.createElement('div');
+      container.id = 'yt-player-target';
+      container.className = 'w-full h-full';
+      stage.appendChild(container);
+      await loadYoutubeApi();
+      const YT = (window as any).YT;
+      ytPlayer = new YT.Player('yt-player-target', {
+        videoId: item.videoUrl,
+        playerVars: { autoplay: 1, playsinline: 1 },
+        events: {
+          onStateChange: (event: any) => {
+            if (event.data === YT.PlayerState.ENDED) next();
+          },
+          onError: () => armFailGrace(item.id, 1500),
+        },
+      });
+      return;
+    }
+
+    if (item.sourceType === 'streamable' || (item.sourceType === 'gfycat' && item.autoAdvance === 'manual')) {
+      const iframe = document.createElement('iframe');
+      iframe.src = item.videoUrl;
+      iframe.className = 'w-full h-full';
+      iframe.allow = 'autoplay; fullscreen';
+      iframe.setAttribute('allowfullscreen', 'true');
+      iframe.addEventListener('load', () => clearFailGrace());
+      stage.appendChild(iframe);
+      armFailGrace(item.id, 8000);
+      return;
+    }
+
+    const video = document.createElement('video');
+    video.controls = true;
+    video.autoplay = true;
+    video.playsInline = true;
+    video.className = 'w-full h-full';
+    const useHls = item.sourceType === 'reddit' && item.hlsUrl && supportsNativeHls();
+    video.src = useHls ? item.hlsUrl! : item.videoUrl;
+
+    if (item.sourceType === 'reddit' && !useHls) {
+      const badge = document.createElement('div');
+      badge.className = 'absolute top-2 right-2 bg-black/70 text-text text-xs px-2 py-1 rounded';
+      badge.textContent = 'no audio';
+      stage.appendChild(badge);
+    }
+
+    video.addEventListener('ended', () => next());
+    video.addEventListener('error', () => armFailGrace(item.id, 500));
+    stage.appendChild(video);
+  }
+
+  function renderQueue() {
+    queueList.innerHTML = '';
+    queueCount.textContent = `${queue.length} video${queue.length === 1 ? '' : 's'}`;
+
+    queue.forEach((item, index) => {
+      const li = document.createElement('li');
+      li.className = `flex gap-2 p-2 rounded-lg cursor-pointer border ${
+        index === currentIndex ? 'bg-surface-2 border-accent' : 'border-transparent hover:bg-surface-2'
+      }`;
+
+      const thumb = document.createElement('div');
+      thumb.className = 'w-16 h-10 flex-shrink-0 bg-bg-2 rounded overflow-hidden';
+      if (item.thumbnailUrl) {
+        const img = document.createElement('img');
+        img.src = item.thumbnailUrl;
+        img.className = 'w-full h-full object-cover';
+        img.loading = 'lazy';
+        thumb.appendChild(img);
+      }
+
+      const info = document.createElement('div');
+      info.className = 'min-w-0 flex-1';
+      const title = document.createElement('div');
+      title.className = 'text-xs truncate';
+      title.textContent = item.title;
+      const meta = document.createElement('div');
+      meta.className = 'text-[11px] text-text-muted truncate';
+      meta.textContent = `u/${item.author} · ${item.score}pts · ${item.sourceType}`;
+      info.append(title, meta);
+
+      li.append(thumb, info);
+      li.addEventListener('click', () => playAt(index));
+      queueList.appendChild(li);
+    });
+  }
+
+  function playAt(index: number) {
+    if (index < 0 || index >= queue.length) return;
+    currentIndex = index;
+    renderStage(queue[currentIndex]);
+    renderQueue();
+  }
+
+  function next() {
+    if (currentIndex + 1 < queue.length) {
+      playAt(currentIndex + 1);
+    } else {
+      toast('End of playlist.', 'info');
+    }
+  }
+
+  function prev() {
+    playAt(Math.max(0, currentIndex - 1));
+  }
+
+  function shuffle() {
+    const current = queue[currentIndex];
+    const rest = queue.filter((_, i) => i !== currentIndex);
+    for (let i = rest.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [rest[i], rest[j]] = [rest[j], rest[i]];
+    }
+    queue = [current, ...rest];
+    currentIndex = 0;
+    renderQueue();
+  }
+
+  async function loadMore() {
+    if (!currentQuery || !nextAfter) return;
+    btnLoadMore.disabled = true;
+    btnLoadMore.textContent = 'Loading…';
+
+    const { data, error } = await actions.fetchSubredditVideos({ ...currentQuery, after: nextAfter } as any);
+
+    btnLoadMore.disabled = false;
+    btnLoadMore.textContent = 'Load more';
+
+    if (error) {
+      toast(error.message, 'error');
+      return;
+    }
+
+    queue = [...queue, ...data.items];
+    nextAfter = data.nextAfter;
+    btnLoadMore.classList.toggle('hidden', !nextAfter);
+    renderQueue();
+  }
+
+  btnPrev.addEventListener('click', prev);
+  btnNext.addEventListener('click', next);
+  btnShuffle.addEventListener('click', shuffle);
+  btnLoadMore.addEventListener('click', loadMore);
+
+  document.addEventListener('playlist-loaded', (e: Event) => {
+    const detail = (e as CustomEvent).detail;
+    queue = detail.items;
+    currentIndex = 0;
+    currentQuery = { subreddit: detail.subreddit, sort: detail.sort, timeWindow: detail.timeWindow, limit: detail.limit };
+    nextAfter = detail.nextAfter;
+
+    emptyState.classList.add('hidden');
+    loadedView.classList.remove('hidden');
+    loadedView.classList.add('flex');
+    btnLoadMore.classList.toggle('hidden', !nextAfter);
+
+    renderQueue();
+    renderStage(queue[0]);
+  });
+</script>

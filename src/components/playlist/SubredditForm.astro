@@ -1,0 +1,121 @@
+---
+---
+
+<form id="subreddit-form" class="flex flex-col gap-3 sm:flex-row sm:items-end bg-surface border border-border rounded-xl p-4">
+  <div class="flex-1 min-w-0">
+    <label for="subreddit-input" class="block text-xs text-text-muted mb-1">Subreddit</label>
+    <div class="flex items-center gap-1 bg-bg-2 border border-border-strong rounded-lg px-3 py-2">
+      <span class="text-text-muted text-sm">r/</span>
+      <input
+        id="subreddit-input"
+        name="subreddit"
+        type="text"
+        required
+        pattern="[a-zA-Z0-9_]+"
+        placeholder="oddlysatisfying"
+        autocomplete="off"
+        class="flex-1 min-w-0 bg-transparent outline-none text-sm placeholder:text-text-muted/60"
+      />
+    </div>
+  </div>
+
+  <div>
+    <label for="sort-select" class="block text-xs text-text-muted mb-1">Sort</label>
+    <select id="sort-select" name="sort" class="bg-bg-2 border border-border-strong rounded-lg px-3 py-2 text-sm outline-none">
+      <option value="hot">Hot</option>
+      <option value="top">Top</option>
+      <option value="new">New</option>
+    </select>
+  </div>
+
+  <div id="time-window-wrap" class="hidden">
+    <label for="time-window-select" class="block text-xs text-text-muted mb-1">Time window</label>
+    <select id="time-window-select" name="timeWindow" class="bg-bg-2 border border-border-strong rounded-lg px-3 py-2 text-sm outline-none">
+      <option value="day">Day</option>
+      <option value="week" selected>Week</option>
+      <option value="month">Month</option>
+      <option value="year">Year</option>
+      <option value="all">All time</option>
+    </select>
+  </div>
+
+  <div>
+    <label for="limit-select" class="block text-xs text-text-muted mb-1">Count</label>
+    <select id="limit-select" name="limit" class="bg-bg-2 border border-border-strong rounded-lg px-3 py-2 text-sm outline-none">
+      <option value="10">10</option>
+      <option value="25" selected>25</option>
+      <option value="50">50</option>
+      <option value="100">100</option>
+    </select>
+  </div>
+
+  <button
+    id="subreddit-submit"
+    type="submit"
+    class="bg-accent hover:bg-accent-bright transition-colors text-white text-sm font-medium rounded-lg px-5 py-2.5 whitespace-nowrap"
+  >
+    Build playlist
+  </button>
+</form>
+
+<script>
+  import { actions, isInputError } from 'astro:actions';
+
+  const form = document.getElementById('subreddit-form') as HTMLFormElement;
+  const sortSelect = document.getElementById('sort-select') as HTMLSelectElement;
+  const timeWindowWrap = document.getElementById('time-window-wrap') as HTMLElement;
+  const submitButton = document.getElementById('subreddit-submit') as HTMLButtonElement;
+
+  function syncTimeWindowVisibility() {
+    timeWindowWrap.classList.toggle('hidden', sortSelect.value !== 'top');
+  }
+  sortSelect.addEventListener('change', syncTimeWindowVisibility);
+  syncTimeWindowVisibility();
+
+  function toast(message: string, type: 'success' | 'error' | 'info' = 'info') {
+    document.dispatchEvent(new CustomEvent('show-toast', { detail: { message, type } }));
+  }
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+
+    const formData = new FormData(form);
+    const subreddit = String(formData.get('subreddit') ?? '').trim().replace(/^r\//, '');
+    const sort = String(formData.get('sort') ?? 'hot') as 'hot' | 'top' | 'new';
+    const timeWindow = sort === 'top' ? (String(formData.get('timeWindow') ?? 'week') as any) : undefined;
+    const limit = Number(formData.get('limit') ?? 25);
+
+    if (!subreddit) return;
+
+    submitButton.disabled = true;
+    submitButton.textContent = 'Loading…';
+    document.dispatchEvent(new CustomEvent('playlist-loading'));
+
+    const { data, error } = await actions.fetchSubredditVideos({ subreddit, sort, timeWindow, limit });
+
+    submitButton.disabled = false;
+    submitButton.textContent = 'Build playlist';
+
+    if (error) {
+      if (isInputError(error)) {
+        toast('Enter a valid subreddit name (letters, numbers, underscores).', 'error');
+      } else {
+        toast(error.message, 'error');
+      }
+      document.dispatchEvent(new CustomEvent('playlist-error'));
+      return;
+    }
+
+    if (data.items.length === 0) {
+      toast(`No video posts found in r/${subreddit} (${sort}).`, 'info');
+      document.dispatchEvent(new CustomEvent('playlist-error'));
+      return;
+    }
+
+    document.dispatchEvent(
+      new CustomEvent('playlist-loaded', {
+        detail: { ...data, subreddit, sort, timeWindow, limit, append: false },
+      }),
+    );
+  });
+</script>

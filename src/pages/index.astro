@@ -1,0 +1,24 @@
+---
+import Layout from '../components/layout/Layout.astro';
+import Toast from '../components/ui/Toast.astro';
+import SubredditForm from '../components/playlist/SubredditForm.astro';
+import PlaylistPlayer from '../components/playlist/PlaylistPlayer.astro';
+---
+
+<Layout>
+  <main class="max-w-5xl mx-auto px-4 py-10">
+    <header class="mb-6">
+      <h1 class="text-2xl font-semibold">
+        Reddit <span class="text-accent">Video</span> Playlist
+      </h1>
+      <p class="text-sm text-text-muted mt-1">
+        Turn any subreddit's videos into a playable queue.
+      </p>
+    </header>
+
+    <SubredditForm />
+    <PlaylistPlayer />
+  </main>
+
+  <Toast />
+</Layout>

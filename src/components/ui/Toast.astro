@@ -1,0 +1,41 @@
+---
+// Toast island - renders a container; JS fills it
+---
+
+<div id="toast-container" class="fixed bottom-6 right-6 z-[100] flex flex-col gap-2 pointer-events-none"></div>
+
+<script>
+  type ToastType = 'success' | 'error' | 'info';
+
+  function showToast(message: string, type: ToastType = 'info', duration = 4000) {
+    const container = document.getElementById('toast-container');
+    if (!container) return;
+
+    const toast = document.createElement('div');
+
+    const styles: Record<ToastType, string> = {
+      success: 'border-color: rgba(77,187,122,0.4); color: #b8f0cf;',
+      error: 'border-color: rgba(229,72,77,0.4); color: #ffb3b6;',
+      info: 'border-color: rgba(255,255,255,0.1); color: var(--color-text);',
+    };
+
+    toast.className = 'pointer-events-auto rounded-lg px-4 py-2.5 text-sm shadow-2xl backdrop-blur-md border transition-all duration-250 opacity-0 translate-y-1.5';
+    toast.style.cssText = `background: rgba(15,13,11,0.95); ${styles[type]}`;
+    toast.textContent = message;
+    container.appendChild(toast);
+
+    requestAnimationFrame(() => {
+      toast.classList.remove('opacity-0', 'translate-y-1.5');
+    });
+
+    setTimeout(() => {
+      toast.classList.add('opacity-0', 'translate-y-1.5');
+      setTimeout(() => toast.remove(), 250);
+    }, duration);
+  }
+
+  document.addEventListener('show-toast', (e: Event) => {
+    const { message, type } = (e as CustomEvent).detail;
+    showToast(message, type);
+  });
+</script>

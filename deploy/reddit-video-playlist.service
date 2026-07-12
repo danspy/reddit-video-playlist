@@ -1,0 +1,19 @@
+[Unit]
+Description=Reddit Video Playlist (Astro SSR)
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/srv/previews/reddit-video-playlist
+ExecStart=/usr/local/bin/node ./dist/server/entry.mjs
+Restart=always
+RestartSec=5
+
+EnvironmentFile=-/srv/previews/reddit-video-playlist/.env
+Environment=HOST=127.0.0.1
+Environment=PORT=4333
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=multi-user.target
